@@ -1,0 +1,5 @@
+Blood 0.0.27 (b574eb11)
+Compiler check: passed
+Lint: zero findings
+VM tests: 3/3 for Vessel
+Native executable acceptance and external service integration not verified.

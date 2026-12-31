@@ -1,0 +1,58 @@
+namespace vessel
+@derive(Copy, Eq, Show)
+pub enum Error { InvalidPath, InvalidRoute, Conflict, Missing, Limit }
+@derive(Eq)
+pub struct Route { pub prefix: str, pub service: str }
+pub struct Gateway { routes: Vec<Route> }
+pub fn create() -> Gateway { Gateway { routes: Vec.with_capacity(8) } }
+priv fn valid_path(path: str) -> bool {
+    let b: [u8] = path
+    if b.len() == 0 || b.len() > 512 || b[0] != 47 || path.contains("//") || path.contains("..") { return false }
+    for c in b { if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 45 || c == 95 || c == 47 || c == 46) { return false } }
+    !path.contains("/./") && !path.ends_with("/.")
+}
+// Service is a trusted configured identifier, never a user-supplied URL.
+pub fn add(mut g: Gateway, prefix: str, service: str) -> () fails { Error } {
+    if !valid_path(prefix) || (prefix != "/" && prefix.ends_with("/")) { fail .InvalidPath }
+    if service.is_empty() || service.len() > 80 { fail .InvalidRoute }
+    let b: [u8] = service
+    for c in b { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45 || c == 95) { fail .InvalidRoute } }
+    for r in g.routes { if r.prefix == prefix { fail .Conflict } }
+    if g.routes.len() >= 256 { fail .Limit }
+    g.routes.push(Route { prefix: prefix.clone(), service: service.clone() })
+}
+pub fn select_route(g: Gateway, path: str) -> Route fails { Error } {
+    if !valid_path(path) { fail .InvalidPath }
+    let best: Option<Route> = .None
+    let length = 0u64
+    for r in g.routes {
+        let p: [u8] = path
+        let n = r.prefix.len()
+        let matches = r.prefix == "/" || path == r.prefix || (p.len() > n && path.starts_with(r.prefix) && p[n] == 47)
+        if matches && n > length { best = .Some(r.clone()); length = n }
+    }
+    best ?? fail .Missing
+}
+test "longest segment route wins regardless of insertion order" {
+    let g = create()
+    add(mut g, "/", "web")?
+    add(mut g, "/api/orders", "orders")?
+    add(mut g, "/api", "api")?
+    assert select_route(g, "/api/orders/1")?.service == "orders"
+    assert select_route(g, "/api/ordersx")?.service == "api"
+    assert select_route(g, "/apix")?.service == "web"
+}
+test "ambiguous paths and URL targets rejected" {
+    let g = create()
+    add(mut g, "/api", "svc")?
+    assert (try select_route(g, "/api/%2e%2e")).is_err()
+    assert (try select_route(g, "/api/../secret")).is_err()
+    assert (try select_route(g, "/api//x")).is_err()
+    assert (try add(mut g, "/x", "http://localhost")).is_err()
+}
+test "duplicates and no matching route fail" {
+    let g = create()
+    add(mut g, "/x", "svc")?
+    assert (try add(mut g, "/x", "other")).is_err()
+    assert (try select_route(g, "/y")).is_err()
+}
